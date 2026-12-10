@@ -22,6 +22,12 @@ services:
     env_file: .env.production
     expose:
       - '3000'
+    networks:
+      default:
+        # Alias único para el upstream de Caddy: "app" es ambiguo porque Caddy también
+        # está en la red "edge", donde otros repos tienen servicios llamados "app".
+        aliases:
+          - mgp-api
     depends_on:
       db:
         condition: service_healthy

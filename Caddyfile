@@ -1,8 +1,16 @@
+# API de MGP. Upstream por alias único (mgp-api, ver docker-compose.prod.yml), no por
+# "app": Caddy también está en la red "edge", donde otros servicios (p. ej. arriendo)
+# se llaman "app", y Docker resolvería el nombre hacia ellos.
 {$DOMAIN} {
-	reverse_proxy app:3000
+	reverse_proxy mgp-api:3000
 }
 
 # API de stock-tracker (otro repo, mismo VPS): llega por la red Docker externa "edge".
 stock.{$DOMAIN} {
 	reverse_proxy stock-api:3000
+}
+
+# Bitácora de arriendo (repo arriendo-inmobiliarias-bitacora, mismo VPS) por la red "edge".
+arriendo.{$DOMAIN} {
+	reverse_proxy arriendo-app:3000
 }

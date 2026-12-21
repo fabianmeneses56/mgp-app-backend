@@ -1,6 +1,15 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
+import { Repository } from 'typeorm';
+import { User } from 'src/auth/entities/user.entity';
 import { CloudflareR2Service } from 'src/cloudflare-r2/cloudflare-r2.service';
+import { MobilityExerciseFile } from './entities/mobility-exercise-file.entity';
 
 function fileExtension({ buffer, mimetype }: Express.Multer.File) {
   switch (mimetype) {
@@ -29,12 +38,45 @@ function fileExtension({ buffer, mimetype }: Express.Multer.File) {
 
 @Injectable()
 export class MobilityExercisesService {
-  constructor(private readonly storage: CloudflareR2Service) {}
+  constructor(
+    private readonly storage: CloudflareR2Service,
 
-  async upload(file: Express.Multer.File) {
+    @InjectRepository(MobilityExerciseFile)
+    private readonly files: Repository<MobilityExerciseFile>,
+  ) {}
+
+  async upload(file: Express.Multer.File, user: User) {
     const extension = fileExtension(file);
     const key = `mobility-exercises/${randomUUID()}.${extension}`;
     const url = await this.storage.uploadFile(key, file.buffer, file.mimetype);
-    return { url, mimeType: file.mimetype };
+
+    let saved: MobilityExerciseFile;
+    try {
+      saved = await this.files.save(
+        this.files.create({
+          key,
+          url,
+          mimeType: file.mimetype,
+          sizeBytes: file.size,
+          user: { id: user.id },
+        }),
+      );
+    } catch {
+      // sin fila no hay forma de borrarlo después: no dejarlo huérfano en R2
+      await this.storage.deleteFile(key);
+      throw new InternalServerErrorException(
+        'Unexpected error, check server logs',
+      );
+    }
+
+    return { id: saved.id, url, mimeType: file.mimetype };
+  }
+
+  async remove(id: string, user: User) {
+    const file = await this.files.findOneBy({ id, user: { id: user.id } });
+    if (!file) throw new NotFoundException(`File with id ${id} not found`);
+
+    await this.files.remove(file);
+    await this.storage.deleteFile(file.key);
   }
 }

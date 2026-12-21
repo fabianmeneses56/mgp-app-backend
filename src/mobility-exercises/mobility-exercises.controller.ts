@@ -1,6 +1,11 @@
 import {
   Controller,
+  Delete,
+  HttpCode,
+  HttpStatus,
+  Param,
   ParseFilePipe,
+  ParseUUIDPipe,
   Post,
   UploadedFile,
   UseInterceptors,
@@ -8,6 +13,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { Auth } from 'src/auth/decorators/auth.decorator';
+import { GetUser } from 'src/auth/decorators/get-user.decorator';
+import { User } from 'src/auth/entities/user.entity';
 import { MobilityExercisesService } from './mobility-exercises.service';
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
@@ -25,7 +32,17 @@ export class MobilityExercisesController {
       limits: { fileSize: MAX_FILE_BYTES + 1, files: 1, fields: 0 },
     }),
   )
-  upload(@UploadedFile(new ParseFilePipe()) file: Express.Multer.File) {
-    return this.mobilityExercises.upload(file);
+  upload(
+    @UploadedFile(new ParseFilePipe()) file: Express.Multer.File,
+    @GetUser() user: User,
+  ) {
+    return this.mobilityExercises.upload(file, user);
+  }
+
+  @Delete('files/:id')
+  @Auth()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
+    return this.mobilityExercises.remove(id, user);
   }
 }

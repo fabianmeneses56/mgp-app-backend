@@ -37,19 +37,31 @@ curl "$API_URL/api/mobility-exercises/files" \
   -F "file=@movilidad.pdf"
 ```
 
-La API responde con `201 Created` y devuelve la URL pública del archivo en R2.
+La API responde con `201 Created`. Devuelve el `id` del archivo y su URL
+pública en R2.
 
 ```json
 {
+  "id": "9b1f3c2e-4d5a-4f6b-8c7d-0e1f2a3b4c5d",
   "url": "https://cdn.example.com/mobility-exercises/05d506f2-ee8a-479b-aa7e-92b75bc4608d.pdf",
   "mimeType": "application/pdf"
 }
 ```
 
-El cliente debe conservar la URL. Esta operación solo sube el archivo y no
-crea un registro en la base de datos. Cualquier persona con el enlace puede
-abrirlo. Los errores de formato devuelven `400`, la falta de autenticación
-devuelve `401` y los archivos demasiado grandes devuelven `413`.
+Cada subida crea una fila en `mobility_exercise_files` con el usuario dueño y
+la clave del objeto en R2. El cliente debe conservar el `id` para poder borrar
+el archivo después. Cualquier persona con el enlace puede abrirlo. Los errores
+de formato devuelven `400`, la falta de autenticación devuelve `401` y los
+archivos demasiado grandes devuelven `413`.
+
+`DELETE /api/mobility-exercises/files/:id` borra la fila y el objeto en R2, y
+responde `204 No Content`. Solo el dueño puede borrar un archivo: si el `id` no
+existe o es de otro usuario, la API responde `404`.
+
+```bash
+curl -X DELETE "$API_URL/api/mobility-exercises/files/$FILE_ID" \
+  -H "Authorization: Bearer $TOKEN"
+```
 
 ## Project setup
 

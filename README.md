@@ -25,6 +25,32 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Archivos de estiramiento y movilidad
+
+`POST /api/mobility-exercises/files` requiere un token JWT y recibe un único
+campo `file` en `multipart/form-data`. Admite PDF, JPEG, PNG y WebP de hasta
+5 MiB (5 242 880 bytes). El tipo MIME debe coincidir con la firma del archivo.
+
+```bash
+curl "$API_URL/api/mobility-exercises/files" \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@movilidad.pdf"
+```
+
+La API responde con `201 Created` y devuelve la URL pública del archivo en R2.
+
+```json
+{
+  "url": "https://cdn.example.com/mobility-exercises/05d506f2-ee8a-479b-aa7e-92b75bc4608d.pdf",
+  "mimeType": "application/pdf"
+}
+```
+
+El cliente debe conservar la URL. Esta operación solo sube el archivo y no
+crea un registro en la base de datos. Cualquier persona con el enlace puede
+abrirlo. Los errores de formato devuelven `400`, la falta de autenticación
+devuelve `401` y los archivos demasiado grandes devuelven `413`.
+
 ## Project setup
 
 ```bash

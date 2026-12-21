@@ -1,6 +1,7 @@
 import {
   Controller,
   Delete,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
@@ -37,6 +38,18 @@ export class MobilityExercisesController {
     @GetUser() user: User,
   ) {
     return this.mobilityExercises.upload(file, user);
+  }
+
+  @Get('files')
+  @Auth()
+  findAll(@GetUser() user: User) {
+    return this.mobilityExercises.findAll(user);
+  }
+
+  @Get('files/:id')
+  @Auth()
+  findOne(@Param('id', ParseUUIDPipe) id: string, @GetUser() user: User) {
+    return this.mobilityExercises.findOne(id, user);
   }
 
   @Delete('files/:id')

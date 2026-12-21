@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'node:crypto';
-import { Repository } from 'typeorm';
+import { FindOptionsSelect, Repository } from 'typeorm';
 import { User } from 'src/auth/entities/user.entity';
 import { CloudflareR2Service } from 'src/cloudflare-r2/cloudflare-r2.service';
 import { MobilityExerciseFile } from './entities/mobility-exercise-file.entity';
@@ -35,6 +35,15 @@ function fileExtension({ buffer, mimetype }: Express.Multer.File) {
     'Expected a PDF, JPEG, PNG or WebP file matching its content type',
   );
 }
+
+// lo que ve el cliente: sin la clave de R2 ni el usuario
+const PUBLIC_FIELDS: FindOptionsSelect<MobilityExerciseFile> = {
+  id: true,
+  url: true,
+  mimeType: true,
+  sizeBytes: true,
+  createdAt: true,
+};
 
 @Injectable()
 export class MobilityExercisesService {
@@ -70,6 +79,23 @@ export class MobilityExercisesService {
     }
 
     return { id: saved.id, url, mimeType: file.mimetype };
+  }
+
+  findAll(user: User) {
+    return this.files.find({
+      select: PUBLIC_FIELDS,
+      where: { user: { id: user.id } },
+      order: { createdAt: 'DESC' },
+    });
+  }
+
+  async findOne(id: string, user: User) {
+    const file = await this.files.findOne({
+      select: PUBLIC_FIELDS,
+      where: { id, user: { id: user.id } },
+    });
+    if (!file) throw new NotFoundException(`File with id ${id} not found`);
+    return file;
   }
 
   async remove(id: string, user: User) {

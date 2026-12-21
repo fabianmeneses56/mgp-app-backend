@@ -12,6 +12,21 @@ import { MobilityExerciseFile } from './entities/mobility-exercise-file.entity';
 import { MobilityExercisesModule } from './mobility-exercises.module';
 
 type FileRow = Omit<MobilityExerciseFile, 'user'> & { user: { id: string } };
+type FindOptions = {
+  select: Record<string, boolean>;
+  where: { id?: string; user: { id: string } };
+  order?: { createdAt: 'DESC' };
+};
+
+function pick(row: FileRow, select: Record<string, boolean>) {
+  return Object.fromEntries(
+    Object.entries(row).filter(([field]) => select[field]),
+  );
+}
+
+function matches(row: FileRow, { id, user }: FindOptions['where']) {
+  return row.user.id === user.id && (id === undefined || row.id === id);
+}
 
 describe('/api/mobility-exercises/files', () => {
   const path = '/api/mobility-exercises/files';
@@ -32,6 +47,17 @@ describe('/api/mobility-exercises/files', () => {
       Promise.resolve(
         rows.find((row) => row.id === id && row.user.id === user.id) ?? null,
       ),
+    find: ({ select, where, order }: FindOptions) => {
+      const found = rows.filter((row) => matches(row, where));
+      if (order) {
+        found.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      }
+      return Promise.resolve(found.map((row) => pick(row, select)));
+    },
+    findOne: ({ select, where }: FindOptions) => {
+      const row = rows.find((candidate) => matches(candidate, where));
+      return Promise.resolve(row ? pick(row, select) : null);
+    },
     remove: (row: FileRow) => {
       rows = rows.filter(({ id }) => id !== row.id);
       return Promise.resolve(row);
@@ -86,6 +112,12 @@ describe('/api/mobility-exercises/files', () => {
   async function uploadPdf() {
     const response = await post().attach('file', pdf, 'test.pdf').expect(201);
     return (response.body as { id: string }).id;
+  }
+
+  function get(url: string, as = token) {
+    return request(app.getHttpServer())
+      .get(url)
+      .set('Authorization', `Bearer ${as}`);
   }
 
   function remove(id: string, as = token) {
@@ -203,5 +235,64 @@ describe('/api/mobility-exercises/files', () => {
       .delete(`${path}/${randomUUID()}`)
       .expect(401);
     expect(deleteFile).not.toHaveBeenCalled();
+  });
+
+  it("lists only the user's files, newest first, without the R2 key", async () => {
+    const first = await uploadPdf();
+    const second = await uploadPdf();
+    rows[0].createdAt = new Date('2026-01-01T00:00:00Z');
+    rows[1].createdAt = new Date('2026-02-01T00:00:00Z');
+    await request(app.getHttpServer())
+      .post(path)
+      .set('Authorization', `Bearer ${otherToken}`)
+      .attach('file', pdf, 'test.pdf')
+      .expect(201);
+
+    const response = await get(path).expect(200);
+    expect(response.body).toEqual([
+      {
+        id: second,
+        url: rows[1].url,
+        mimeType: 'application/pdf',
+        sizeBytes: pdf.length,
+        createdAt: '2026-02-01T00:00:00.000Z',
+      },
+      {
+        id: first,
+        url: rows[0].url,
+        mimeType: 'application/pdf',
+        sizeBytes: pdf.length,
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+    ]);
+  });
+
+  it('returns an empty list when the user has no files', async () => {
+    const response = await get(path).expect(200);
+    expect(response.body).toEqual([]);
+  });
+
+  it('returns one file to its owner and 404 to anyone else', async () => {
+    const id = await uploadPdf();
+
+    const response = await get(`${path}/${id}`).expect(200);
+    expect(response.body).toEqual({
+      id,
+      url: rows[0].url,
+      mimeType: 'application/pdf',
+      sizeBytes: pdf.length,
+      createdAt: rows[0].createdAt.toISOString(),
+    });
+
+    await get(`${path}/${id}`, otherToken).expect(404);
+    await get(`${path}/${randomUUID()}`).expect(404);
+  });
+
+  it('validates the id and requires a valid JWT to read', async () => {
+    await get(`${path}/not-a-uuid`).expect(400);
+    await request(app.getHttpServer()).get(path).expect(401);
+    await request(app.getHttpServer())
+      .get(`${path}/${randomUUID()}`)
+      .expect(401);
   });
 });

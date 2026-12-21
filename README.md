@@ -25,6 +25,69 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Archivos de estiramiento y movilidad
+
+`POST /api/mobility-exercises/files` requiere un token JWT y recibe un único
+campo `file` en `multipart/form-data`. Admite PDF, JPEG, PNG y WebP de hasta
+5 MiB (5 242 880 bytes). El tipo MIME debe coincidir con la firma del archivo.
+
+```bash
+curl "$API_URL/api/mobility-exercises/files" \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@movilidad.pdf"
+```
+
+La API responde con `201 Created`. Devuelve el `id` del archivo y su URL
+pública en R2.
+
+```json
+{
+  "id": "9b1f3c2e-4d5a-4f6b-8c7d-0e1f2a3b4c5d",
+  "url": "https://cdn.example.com/mobility-exercises/05d506f2-ee8a-479b-aa7e-92b75bc4608d.pdf",
+  "mimeType": "application/pdf"
+}
+```
+
+Cada subida crea una fila en `mobility_exercise_files` con el usuario dueño y
+la clave del objeto en R2. El cliente debe conservar el `id` para poder borrar
+el archivo después. Cualquier persona con el enlace puede abrirlo. Los errores
+de formato devuelven `400`, la falta de autenticación devuelve `401` y los
+archivos demasiado grandes devuelven `413`.
+
+`GET /api/mobility-exercises/files` devuelve los archivos del usuario
+autenticado, del más reciente al más antiguo. Sirve para mostrarlos en el
+front: la `url` se abre directamente (por ejemplo, en un `<Image>` o un visor de
+PDF), y el `mimeType` indica si es una imagen o un PDF.
+
+```bash
+curl "$API_URL/api/mobility-exercises/files" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+[
+  {
+    "id": "9b1f3c2e-4d5a-4f6b-8c7d-0e1f2a3b4c5d",
+    "url": "https://cdn.example.com/mobility-exercises/05d506f2-ee8a-479b-aa7e-92b75bc4608d.pdf",
+    "mimeType": "application/pdf",
+    "sizeBytes": 183204,
+    "createdAt": "2026-12-21T15:51:22.000Z"
+  }
+]
+```
+
+`GET /api/mobility-exercises/files/:id` devuelve un solo archivo con los mismos
+campos. Si el `id` no existe o es de otro usuario, la API responde `404`.
+
+`DELETE /api/mobility-exercises/files/:id` borra la fila y el objeto en R2, y
+responde `204 No Content`. Solo el dueño puede borrar un archivo: si el `id` no
+existe o es de otro usuario, la API responde `404`.
+
+```bash
+curl -X DELETE "$API_URL/api/mobility-exercises/files/$FILE_ID" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
 ## Project setup
 
 ```bash

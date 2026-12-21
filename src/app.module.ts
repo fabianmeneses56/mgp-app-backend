@@ -8,6 +8,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { CategoriesModule } from './categories/categories.module';
 import { ExercisesModule } from './exercises/exercises.module';
+import { MobilityExercisesModule } from './mobility-exercises/mobility-exercises.module';
 import { WeightHistoryModule } from './weight-history/weight-history.module';
 import { CloudflareR2Module } from './cloudflare-r2/cloudflare-r2.module';
 import { ActivityModule } from './activity/activity.module';
@@ -41,6 +42,8 @@ import { buildDatabaseConfig } from './config/database.factory';
     CategoriesModule,
 
     ExercisesModule,
+
+    MobilityExercisesModule,
 
     WeightHistoryModule,
 

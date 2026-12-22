@@ -34,6 +34,7 @@ export class CloudflareR2Service {
     key: string,
     buffer: Buffer,
     mimetype: string,
+    contentDisposition?: string,
   ): Promise<string> {
     await this.s3Client.send(
       new PutObjectCommand({
@@ -41,6 +42,7 @@ export class CloudflareR2Service {
         Key: key,
         Body: buffer,
         ContentType: mimetype,
+        ContentDisposition: contentDisposition,
       }),
     );
 

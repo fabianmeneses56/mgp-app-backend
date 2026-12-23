@@ -39,7 +39,7 @@ Feature modules/providers, each following the standard Nest CRUD module shape (`
 - **auth** — user registration/login/JWT issuing, plus the auth building blocks every other module relies on (see below).
 - **categories** — owned by a `User` via `ManyToOne`; a category has many `Exercise`s.
 - **exercises** — owned indirectly through their `Category`, which is in turn scoped to the requesting user.
-- **tracking-records** — monthly follow-up shown only in the web app: a date, comments and up to three PDFs (`diet`, `inbody`, `routine`), owned directly by a `User` (see below).
+- **tracking-records** — monthly follow-up shown only in the web app: a date, comments, up to three PDFs (`diet`, `inbody`, `routine`) and body photos, owned directly by a `User` (see below).
 - **cloudflare-r2** — global module (`CloudflareR2Module`) exporting `CloudflareR2Service`, wraps the S3-compatible R2 client used for exercise image storage.
 
 ### Auth pattern (`src/auth`)
@@ -64,7 +64,9 @@ Resources are scoped to the authenticated user rather than enforced by a global 
 
 ### Monthly tracking (`src/tracking-records`)
 
-`/api/tracking-records` (CRUD, multipart on POST/PATCH) stores the three PDFs of a record in a single `files` jsonb column, each `{ key, url, fileName }` or `null`; `key` is the R2 object key and never leaves the API (`toResponse`). `date` is a Postgres `date` handled as a `YYYY-MM-DD` string — don't turn it into a timestamp, it would shift days across time zones. On PATCH, omitted fields stay as they were, empty `comments` clears them, and `removeFiles` (`diet,routine`) removes PDFs; a new PDF wins over `removeFiles` for the same type. Replaced/removed PDFs are deleted from R2 only after the row is saved, and new ones are deleted if saving fails. The PDFs live in the same public bucket as everything else (unsigned URLs that never expire), a deliberate choice even though InBody results are health data.
+`/api/tracking-records` (CRUD, multipart on POST/PATCH) stores the three PDFs of a record in a single `files` jsonb column, each `{ key, url, fileName }` or `null`; `key` is the R2 object key and never leaves the API (`toResponse`). `date` is a Postgres `date` handled as a `YYYY-MM-DD` string — don't turn it into a timestamp, it would shift days across time zones. On PATCH, omitted fields stay as they were, empty `comments` clears them, and `removeFiles` (`diet,routine`) removes PDFs; a new PDF wins over `removeFiles` for the same type. Replaced/removed PDFs are deleted from R2 only after the row is saved, and new ones are deleted if saving fails. The PDFs and photos live in the same public bucket as everything else (unsigned URLs that never expire), a deliberate choice even though InBody results and body photos are sensitive data.
+
+Body photos are a separate `photos` jsonb column, an array of `{ id, key, url }` in the order they were saved (`key` never leaves the API here either). `POST`/`PATCH` take JPEG/PNG/WebP files in a repeated `photos` field, up to 10 per request because uploads are buffered in memory; a record itself has no maximum. On PATCH new photos go at the end and `removePhotos` (comma-separated ids) removes them; ids the record doesn't have are ignored. `detectFileExtension` (`src/common/detect-file-extension.ts`) checks that a file's content matches its declared type; it is shared with `mobility-exercises`.
 
 ### Units
 

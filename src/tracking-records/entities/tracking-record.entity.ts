@@ -19,6 +19,13 @@ export interface TrackingFile {
 
 export type TrackingFiles = Record<TrackingFileType, TrackingFile | null>;
 
+export interface TrackingPhoto {
+  id: string;
+  // clave del objeto en R2; se usa para borrarlo y no se expone al cliente
+  key: string;
+  url: string;
+}
+
 @Entity({ name: 'tracking_records' })
 export class TrackingRecord {
   @PrimaryGeneratedColumn('uuid')
@@ -33,6 +40,10 @@ export class TrackingRecord {
 
   @Column({ type: 'jsonb' })
   files!: TrackingFiles;
+
+  // en el orden en que se guardaron
+  @Column({ type: 'jsonb', default: [] })
+  photos!: TrackingPhoto[];
 
   @ManyToOne(() => User, { onDelete: 'CASCADE', nullable: false })
   user!: User;

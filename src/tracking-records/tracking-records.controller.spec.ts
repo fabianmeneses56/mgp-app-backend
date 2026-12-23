@@ -23,11 +23,15 @@ type PublicRecord = {
   date: string;
   comments: string | null;
   files: Record<TrackingFileType, { url: string; fileName: string } | null>;
+  photos: { id: string; url: string }[];
 };
 
 describe('/api/tracking-records', () => {
   const path = '/api/tracking-records';
   const pdf = Buffer.from('%PDF-1.7\n%%EOF');
+  const jpg = Buffer.from('ffd8ffe0', 'hex');
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const webp = Buffer.from('RIFF0000WEBP');
   const uploadFile = jest.fn((key: string) =>
     Promise.resolve(`https://cdn.test/${key}`),
   );
@@ -153,6 +157,15 @@ describe('/api/tracking-records', () => {
     return response.body as PublicRecord;
   }
 
+  async function createWithPhotos(count: number) {
+    const req = send('post').field('date', '2026-12-22');
+    for (let i = 0; i < count; i++) req.attach('photos', jpg, `${i}.jpg`);
+    const response = await req.expect(201);
+    return response.body as PublicRecord;
+  }
+
+  const photoKeys = () => rows[0].photos.map(({ key }) => key);
+
   // ejecuta otra petición completa mientras la siguiente subida está en curso
   function duringNextUpload(otherRequest: () => Promise<unknown>) {
     uploadFile.mockImplementationOnce(async (key) => {
@@ -202,6 +215,7 @@ describe('/api/tracking-records', () => {
           inbody: file('inbody'),
           routine: file('routine'),
         },
+        photos: [],
       });
     });
 
@@ -211,6 +225,7 @@ describe('/api/tracking-records', () => {
         date: '2026-12-22',
         comments: null,
         files: { diet: null, inbody: null, routine: null },
+        photos: [],
       });
       expect(uploadFile).not.toHaveBeenCalled();
     });
@@ -297,7 +312,11 @@ describe('/api/tracking-records', () => {
     });
 
     it.each([
-      ['too many text fields', { a: 'x', b: 'x', c: 'x' }, 'Too many fields'],
+      [
+        'too many text fields',
+        { a: 'x', b: 'x', c: 'x', d: 'x' },
+        'Too many fields',
+      ],
       [
         'an oversized text field',
         { comments: 'x'.repeat(100 * 1024 + 1) },
@@ -330,6 +349,196 @@ describe('/api/tracking-records', () => {
         .attach('diet', pdf, 'a.pdf')
         .expect(500);
       expect(deleteFile).toHaveBeenCalledWith(uploadFile.mock.calls[0][0]);
+    });
+  });
+
+  describe('photos', () => {
+    it('stores every photo in the order it was sent', async () => {
+      // la primera termina de subir de última
+      uploadFile.mockImplementationOnce(async (key) => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return `https://cdn.test/${key}`;
+      });
+      const response = await send('post')
+        .field('date', '2026-12-22')
+        .attach('photos', jpg, 'a.jpg')
+        .attach('photos', png, 'b.png')
+        .attach('photos', webp, 'c.webp')
+        .expect(201);
+
+      const keys = photoKeys();
+      expect(keys.map((key) => key.split('.')[1])).toEqual([
+        'jpg',
+        'png',
+        'webp',
+      ]);
+      expect(uploadFile.mock.calls).toEqual([
+        [keys[0], jpg, 'image/jpeg', 'inline'],
+        [keys[1], png, 'image/png', 'inline'],
+        [keys[2], webp, 'image/webp', 'inline'],
+      ]);
+      // toEqual exacto: la clave de R2 no sale de la API
+      expect((response.body as PublicRecord).photos).toEqual(
+        rows[0].photos.map(({ id, key }) => ({
+          id,
+          url: `https://cdn.test/${key}`,
+        })),
+      );
+      const stored = await send('get', `${path}/${rows[0].id}`).expect(200);
+      expect(stored.body).toEqual(response.body);
+    });
+
+    it.each([
+      ['a PDF', pdf, 'a.pdf'],
+      ['a mislabeled file', Buffer.from('text'), 'a.jpg'],
+      ['a PNG sent as JPEG', png, 'a.jpg'],
+      ['an unsupported image', Buffer.from('GIF89a'), 'a.gif'],
+      ['an empty file', Buffer.alloc(0), 'a.jpg'],
+    ])('uploads nothing when one photo is %s', async (_name, data, name) => {
+      await send('post')
+        .field('date', '2026-12-22')
+        .attach('diet', pdf, 'ok.pdf')
+        .attach('photos', jpg, 'ok.jpg')
+        .attach('photos', data, name)
+        .expect(400);
+      expect(uploadFile).not.toHaveBeenCalled();
+      expect(rows).toEqual([]);
+    });
+
+    it('allows 10 photos plus the three PDFs, and no more', async () => {
+      const full = (photos: number) => {
+        const req = send('post').field('date', '2026-12-22');
+        for (const type of ['diet', 'inbody', 'routine'])
+          req.attach(type, pdf, `${type}.pdf`);
+        for (let i = 0; i < photos; i++) req.attach('photos', jpg, `${i}.jpg`);
+        return req;
+      };
+      await full(10).expect(201);
+      await full(11).expect(400);
+      expect(rows).toHaveLength(1);
+    });
+
+    it('rejects photos over 5 MiB', async () => {
+      const data = Buffer.alloc(5 * 1024 * 1024 + 1);
+      jpg.copy(data);
+      await send('post')
+        .field('date', '2026-12-22')
+        .attach('photos', data, 'a.jpg')
+        .expect(413);
+    });
+
+    it('deletes PDFs and photos already uploaded when one fails', async () => {
+      uploadFile.mockResolvedValueOnce('https://cdn.test/diet');
+      uploadFile.mockRejectedValueOnce(new Error('r2 down'));
+      await send('post')
+        .field('date', '2026-12-22')
+        .attach('diet', pdf, 'a.pdf')
+        .attach('photos', jpg, 'a.jpg')
+        .attach('photos', jpg, 'b.jpg')
+        .expect(500);
+      const [[diet], , [second]] = uploadFile.mock.calls;
+      expect(deleteFile.mock.calls.flat().sort()).toEqual(
+        [diet, second].sort(),
+      );
+      expect(rows).toEqual([]);
+    });
+
+    it('adds new photos at the end and keeps the rest', async () => {
+      const record = await createWithPhotos(2);
+      const response = await send('patch', `${path}/${record.id}`)
+        .attach('photos', png, 'c.png')
+        .expect(200);
+      const { photos } = response.body as PublicRecord;
+      expect(photos).toHaveLength(3);
+      expect(photos.slice(0, 2)).toEqual(record.photos);
+      expect(deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('removes the listed photos while adding others', async () => {
+      const record = await createWithPhotos(3);
+      const keys = photoKeys();
+      const [first, middle, last] = record.photos;
+      const response = await send('patch', `${path}/${record.id}`)
+        .field('removePhotos', `${first.id}, ${last.id}`)
+        .attach('photos', png, 'd.png')
+        .expect(200);
+      const { photos } = response.body as PublicRecord;
+      expect(photos).toHaveLength(2);
+      expect(photos[0]).toEqual(middle);
+      expect(photos[1].url).toMatch(/\.png$/);
+      expect(deleteFile.mock.calls.flat()).toEqual([keys[0], keys[2]]);
+    });
+
+    it('ignores an empty removePhotos and photos it does not have', async () => {
+      const record = await createWithPhotos(1);
+      for (const value of ['', randomUUID()]) {
+        const response = await send('patch', `${path}/${record.id}`)
+          .field('removePhotos', value)
+          .expect(200);
+        expect(response.body).toEqual(record);
+      }
+      expect(deleteFile).not.toHaveBeenCalled();
+    });
+
+    it('rejects invalid ids, and removePhotos when creating', async () => {
+      const { id } = await createWithPhotos(1);
+      await send('patch', `${path}/${id}`)
+        .field('removePhotos', 'nope')
+        .expect(400);
+      await send('post')
+        .field({ date: '2026-12-22', removePhotos: randomUUID() })
+        .expect(400);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].photos).toHaveLength(1);
+    });
+
+    it('accepts every text field in the same edit', async () => {
+      const { id, photos } = await createWithPhotos(1);
+      await send('patch', `${path}/${id}`)
+        .field({
+          date: '2026-12-23',
+          comments: 'x',
+          removeFiles: 'diet',
+          removePhotos: photos[0].id,
+        })
+        .expect(200);
+      expect(rows[0].photos).toEqual([]);
+    });
+
+    it('keeps photos that another edit saved during the upload', async () => {
+      const { id } = await createWithPhotos(1);
+      duringNextUpload(() =>
+        send('patch', `${path}/${id}`)
+          .attach('photos', png, 'b.png')
+          .expect(200),
+      );
+      await send('patch', `${path}/${id}`)
+        .attach('photos', webp, 'c.webp')
+        .expect(200);
+      expect(photoKeys().map((key) => key.split('.')[1])).toEqual([
+        'jpg',
+        'png',
+        'webp',
+      ]);
+    });
+
+    it('keeps the photos and discards the new ones when saving fails', async () => {
+      const record = await createWithPhotos(1);
+      repository.save.mockRejectedValueOnce(new Error('db down'));
+      await send('patch', `${path}/${record.id}`)
+        .field('removePhotos', record.photos[0].id)
+        .attach('photos', png, 'b.png')
+        .expect(500);
+      expect(deleteFile.mock.calls).toEqual([[uploadFile.mock.calls[1][0]]]);
+      const stored = await send('get', `${path}/${record.id}`).expect(200);
+      expect(stored.body).toEqual(record);
+    });
+
+    it('deletes the photos along with the record', async () => {
+      const { id } = await createWithPhotos(2);
+      const keys = photoKeys();
+      await send('delete', `${path}/${id}`).expect(204);
+      expect(deleteFile.mock.calls.flat()).toEqual(keys);
     });
   });
 

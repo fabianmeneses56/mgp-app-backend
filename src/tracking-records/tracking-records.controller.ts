@@ -25,19 +25,24 @@ import {
   type TrackingUploads,
 } from './tracking-records.service';
 
+// por petición, no por registro: los archivos pasan por la memoria del servidor
+const MAX_PHOTOS = 10;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 // el mismo tope que Express aplica por defecto a un cuerpo JSON
 const MAX_FIELD_BYTES = 100 * 1024;
 
 const TrackingFilesInterceptor = FileFieldsInterceptor(
-  TRACKING_FILE_TYPES.map((name) => ({ name, maxCount: 1 })),
+  [
+    ...TRACKING_FILE_TYPES.map((name) => ({ name, maxCount: 1 })),
+    { name: 'photos', maxCount: MAX_PHOTOS },
+  ],
   {
     storage: memoryStorage(),
     // Busboy rejects a file or field as soon as it reaches the configured limit.
     limits: {
       fileSize: MAX_FILE_BYTES + 1,
-      files: TRACKING_FILE_TYPES.length,
-      fields: 3, // date, comments, removeFiles
+      files: TRACKING_FILE_TYPES.length + MAX_PHOTOS,
+      fields: 4, // date, comments, removeFiles, removePhotos
       fieldSize: MAX_FIELD_BYTES + 1,
     },
   },

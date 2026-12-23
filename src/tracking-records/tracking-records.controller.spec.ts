@@ -16,6 +16,7 @@ import { TrackingRecordsModule } from './tracking-records.module';
 
 type Row = Omit<TrackingRecord, 'user'> & { user: { id: string } };
 type Where = { id?: string; user: { id: string } };
+type Lock = { mode: string };
 type Order = Partial<Record<'date' | 'createdAt', 'DESC'>>;
 type PublicRecord = {
   id: string;
@@ -48,6 +49,8 @@ describe('/api/tracking-records', () => {
         Object.assign(existing, Object.fromEntries(defined));
         return Promise.resolve(data);
       }
+      // la fila ya no existe: TypeORM intenta un INSERT y userId es NOT NULL
+      if (!data.user) return Promise.reject(new Error('null userId'));
       const row = { ...data, id: randomUUID(), createdAt: new Date() } as Row;
       rows.push(row);
       return Promise.resolve(row);
@@ -64,13 +67,19 @@ describe('/api/tracking-records', () => {
       });
       return Promise.resolve(found);
     },
-    findOneBy: (where: Where) => {
+    findOne: jest.fn(({ where }: { where: Where; lock?: Lock }) => {
       const row = rows.find((candidate) => matches(candidate, where));
       return Promise.resolve(row ? { ...row } : null);
-    },
+    }),
+    findOneBy: (where: Where) => repository.findOne({ where }),
     remove: (row: Row) => {
       rows = rows.filter(({ id }) => id !== row.id);
       return Promise.resolve(row);
+    },
+    manager: {
+      transaction: <T>(
+        run: (manager: { getRepository: () => unknown }) => Promise<T>,
+      ) => run({ getRepository: () => repository }),
     },
   };
 
@@ -116,6 +125,7 @@ describe('/api/tracking-records', () => {
     uploadFile.mockClear();
     deleteFile.mockClear();
     repository.save.mockClear();
+    repository.findOne.mockClear();
   });
 
   afterAll(async () => {
@@ -142,6 +152,19 @@ describe('/api/tracking-records', () => {
     const response = await req.expect(201);
     return response.body as PublicRecord;
   }
+
+  // ejecuta otra petición completa mientras la siguiente subida está en curso
+  function duringNextUpload(otherRequest: () => Promise<unknown>) {
+    uploadFile.mockImplementationOnce(async (key) => {
+      await otherRequest();
+      return `https://cdn.test/${key}`;
+    });
+  }
+
+  const lockedReads = () =>
+    repository.findOne.mock.calls.filter(
+      ([{ lock }]) => lock?.mode === 'pessimistic_write',
+    );
 
   const keyOf = (id: string, type: TrackingFileType) =>
     rows.find((row) => row.id === id)!.files[type]!.key;
@@ -273,6 +296,21 @@ describe('/api/tracking-records', () => {
       expect(rows).toHaveLength(1);
     });
 
+    it.each([
+      ['too many text fields', { a: 'x', b: 'x', c: 'x' }, 'Too many fields'],
+      [
+        'an oversized text field',
+        { comments: 'x'.repeat(100 * 1024 + 1) },
+        'Field value too long - comments',
+      ],
+    ])('rejects %s before buffering it', async (_name, fields, message) => {
+      const response = await send('post')
+        .field({ date: '2026-12-22', ...fields })
+        .expect(400);
+      expect((response.body as { message: string }).message).toBe(message);
+      expect(rows).toEqual([]);
+    });
+
     it('deletes every uploaded PDF when one upload fails', async () => {
       uploadFile.mockRejectedValueOnce(new Error('r2 down'));
       await send('post')
@@ -397,6 +435,66 @@ describe('/api/tracking-records', () => {
       expect(deleteFile).not.toHaveBeenCalled();
     });
 
+    it('ignores a null removeFiles sent as JSON', async () => {
+      const record = await createRecord({}, ['diet']);
+      const response = await send('patch', `${path}/${record.id}`)
+        .send({ removeFiles: null })
+        .expect(200);
+      expect(response.body).toEqual(record);
+    });
+
+    it('keeps a PDF that another edit saved during the upload', async () => {
+      const { id } = await createRecord({}, ['diet', 'inbody']);
+      const oldKeys = [keyOf(id, 'inbody'), keyOf(id, 'diet')];
+      duringNextUpload(() =>
+        send('patch', `${path}/${id}`)
+          .attach('inbody', pdf, 'inbody-2.pdf')
+          .expect(200),
+      );
+      const response = await send('patch', `${path}/${id}`)
+        .attach('diet', pdf, 'diet-2.pdf')
+        .expect(200);
+
+      const { files } = response.body as PublicRecord;
+      expect(files.diet?.fileName).toBe('diet-2.pdf');
+      expect(files.inbody?.fileName).toBe('inbody-2.pdf');
+      expect(rows[0].files.inbody?.fileName).toBe('inbody-2.pdf');
+      expect(deleteFile.mock.calls.flat()).toEqual(oldKeys);
+    });
+
+    it('deletes the PDF that another edit saved for the same type', async () => {
+      const { id } = await createRecord({}, ['diet']);
+      const originalKey = keyOf(id, 'diet');
+      let otherKey = '';
+      duringNextUpload(async () => {
+        await send('patch', `${path}/${id}`)
+          .attach('diet', pdf, 'diet-2.pdf')
+          .expect(200);
+        otherKey = keyOf(id, 'diet');
+      });
+      await send('patch', `${path}/${id}`)
+        .attach('diet', pdf, 'diet-3.pdf')
+        .expect(200);
+      expect(rows[0].files.diet?.fileName).toBe('diet-3.pdf');
+      expect(deleteFile.mock.calls.flat()).toEqual([originalKey, otherKey]);
+    });
+
+    it('returns 404 when the record is deleted during the upload', async () => {
+      const { id } = await createRecord();
+      duringNextUpload(() => send('delete', `${path}/${id}`).expect(204));
+      await send('patch', `${path}/${id}`)
+        .attach('diet', pdf, 'a.pdf')
+        .expect(404);
+      expect(rows).toEqual([]);
+      expect(deleteFile.mock.calls).toEqual([[uploadFile.mock.calls[0][0]]]);
+    });
+
+    it('locks the row it is about to rewrite', async () => {
+      const { id } = await createRecord();
+      await send('patch', `${path}/${id}`).field('comments', 'x').expect(200);
+      expect(lockedReads()).toHaveLength(1);
+    });
+
     it('prefers the new PDF when its type is also in removeFiles', async () => {
       const { id } = await createRecord({}, ['diet']);
       const oldKey = keyOf(id, 'diet');
@@ -458,6 +556,12 @@ describe('/api/tracking-records', () => {
       expect(rows).toEqual([]);
       expect(deleteFile.mock.calls.flat().sort()).toEqual(keys.sort());
       await send('delete', `${path}/${id}`).expect(404);
+    });
+
+    it('locks the row so a concurrent edit cannot orphan a PDF', async () => {
+      const { id } = await createRecord();
+      await send('delete', `${path}/${id}`).expect(204);
+      expect(lockedReads()).toHaveLength(1);
     });
 
     it("does not delete someone else's record", async () => {

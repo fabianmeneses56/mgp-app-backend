@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   DeleteObjectCommand,
@@ -8,6 +8,7 @@ import {
 
 @Injectable()
 export class CloudflareR2Service {
+  private readonly logger = new Logger(CloudflareR2Service.name);
   private readonly s3Client: S3Client;
   private readonly bucketName: string;
   private readonly publicUrl: string;
@@ -57,8 +58,10 @@ export class CloudflareR2Service {
           Key: key,
         }),
       );
-    } catch {
-      return;
+    } catch (error) {
+      // No se relanza ni se reintenta: el objeto sigue público en R2 y esta
+      // clave es lo único que permite encontrarlo para borrarlo a mano.
+      this.logger.error(`Failed to delete R2 object ${key}`, error);
     }
   }
 }

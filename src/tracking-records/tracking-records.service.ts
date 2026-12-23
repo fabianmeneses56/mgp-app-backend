@@ -68,49 +68,76 @@ export class TrackingRecordsService {
 
   async update(
     id: string,
-    { date, comments, removeFiles = [] }: UpdateTrackingRecordDto,
+    { date, comments, removeFiles }: UpdateTrackingRecordDto,
     user: User,
     uploads?: TrackingUploads,
   ) {
-    const record = await this.getOwned(id, user);
+    // 404 antes de subir nada; la fila se relee con bloqueo tras la subida
+    await this.getOwned(id, user);
     const uploaded = await this.uploadFiles(uploads);
 
-    // solo lo que cambia: reescribir `files` sin necesidad podría restaurar un
-    // PDF que otra edición simultánea ya reemplazó y borró de R2
-    const changes: Partial<
-      Pick<TrackingRecord, 'date' | 'comments' | 'files'>
-    > = {};
-    if (date) changes.date = date;
-    if (comments !== undefined) changes.comments = comments || null;
-
     const changedTypes = TRACKING_FILE_TYPES.filter(
-      (type) => uploaded[type] || removeFiles.includes(type),
+      (type) => uploaded[type] || removeFiles?.includes(type),
     );
-    if (changedTypes.length) {
-      changes.files = { ...record.files };
-      for (const type of changedTypes) {
-        changes.files[type] = uploaded[type] ?? null;
-      }
-    }
 
-    await this.saveOrDiscard(uploaded, () =>
-      this.records.save({ id, ...changes }),
+    const { record, replaced } = await this.saveOrDiscard(uploaded, () =>
+      this.withLockedRecord(id, user, async (record, records) => {
+        const replaced = changedTypes.map((type) => record.files[type]);
+
+        if (date) record.date = date;
+        if (comments !== undefined) record.comments = comments || null;
+        record.files = { ...record.files };
+        for (const type of changedTypes) {
+          record.files[type] = uploaded[type] ?? null;
+        }
+
+        await records.save(record);
+        return { record, replaced };
+      }),
     );
-    await this.deleteFiles(changedTypes.map((type) => record.files[type]));
+    await this.deleteFiles(replaced);
 
-    return this.toResponse({ ...record, ...changes });
+    return this.toResponse(record);
   }
 
   async remove(id: string, user: User) {
-    const record = await this.getOwned(id, user);
-    const files = Object.values(record.files);
-
-    await this.records.remove(record);
+    const files = await this.withLockedRecord(
+      id,
+      user,
+      async (record, records) => {
+        await records.remove(record);
+        return Object.values(record.files);
+      },
+    );
     await this.deleteFiles(files);
+  }
+
+  // Ediciones y borrados simultáneos del mismo registro van uno tras otro: cada
+  // uno parte de los PDF vigentes. R2 se toca siempre fuera de la transacción.
+  private withLockedRecord<T>(
+    id: string,
+    user: User,
+    work: (
+      record: TrackingRecord,
+      records: Repository<TrackingRecord>,
+    ) => Promise<T>,
+  ) {
+    return this.records.manager.transaction(async (manager) => {
+      const records = manager.getRepository(TrackingRecord);
+      const record = await records.findOne({
+        where: { id, user: { id: user.id } },
+        lock: { mode: 'pessimistic_write' },
+      });
+      return work(this.assertFound(record, id), records);
+    });
   }
 
   private async getOwned(id: string, user: User) {
     const record = await this.records.findOneBy({ id, user: { id: user.id } });
+    return this.assertFound(record, id);
+  }
+
+  private assertFound(record: TrackingRecord | null, id: string) {
     if (!record)
       throw new NotFoundException(`Tracking record with id ${id} not found`);
     return record;

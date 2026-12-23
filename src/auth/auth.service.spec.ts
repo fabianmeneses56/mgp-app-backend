@@ -150,7 +150,7 @@ describe('AuthService', () => {
       );
     });
 
-    it('returns the user with a token signed with { id: user.id } on valid credentials', async () => {
+    it('returns the user without the password hash and with a token signed with { id: user.id }', async () => {
       const user = {
         id: 'user-id',
         email: loginDto.email,
@@ -163,7 +163,12 @@ describe('AuthService', () => {
       const result = await service.login(loginDto);
 
       expect(jwtService.sign).toHaveBeenCalledWith({ id: user.id });
-      expect(result).toEqual({ ...user, token: 'signed-token' });
+      expect(result).not.toHaveProperty('password');
+      expect(result).toEqual({
+        id: user.id,
+        email: user.email,
+        token: 'signed-token',
+      });
     });
   });
 

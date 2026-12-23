@@ -52,10 +52,13 @@ export class AuthService {
     });
     // Same message for both cases so responses don't reveal which emails exist.
     if (!user) throw new UnauthorizedException('Credentials are not valid');
-    if (!(await this.passwordHasher.compare(password, user.password!)))
+
+    // el hash solo sirve para comparar: nunca debe salir en la respuesta
+    const { password: passwordHash, ...userData } = user;
+    if (!(await this.passwordHasher.compare(password, passwordHash!)))
       throw new UnauthorizedException('Credentials are not valid');
     return {
-      ...user,
+      ...userData,
       token: this.getJwtToken({ id: user.id }),
     };
   }

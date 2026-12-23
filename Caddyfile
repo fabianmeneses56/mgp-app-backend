@@ -14,3 +14,14 @@ stock.{$DOMAIN} {
 arriendo.{$DOMAIN} {
 	reverse_proxy arriendo-app:3000
 }
+
+# Web de seguimiento (repo mgp-personal-proyect-front, carpeta web/) por la red "edge".
+# /api va al backend en el mismo dominio, así la web no necesita CORS.
+seguimiento.{$DOMAIN} {
+	handle /api/* {
+		reverse_proxy mgp-api:3000
+	}
+	handle {
+		reverse_proxy mgp-web:80
+	}
+}

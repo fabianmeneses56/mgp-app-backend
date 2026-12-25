@@ -9,6 +9,7 @@ import { User } from 'src/auth/entities/user.entity';
 import { CloudflareR2Module } from 'src/cloudflare-r2/cloudflare-r2.module';
 import { CloudflareR2Service } from 'src/cloudflare-r2/cloudflare-r2.service';
 import {
+  InbodyValues,
   TrackingFileType,
   TrackingRecord,
 } from './entities/tracking-record.entity';
@@ -24,6 +25,7 @@ type PublicRecord = {
   comments: string | null;
   files: Record<TrackingFileType, { url: string; fileName: string } | null>;
   photos: { id: string; url: string }[];
+  inbodyValues: InbodyValues | null;
 };
 
 describe('/api/tracking-records', () => {
@@ -216,6 +218,7 @@ describe('/api/tracking-records', () => {
           routine: file('routine'),
         },
         photos: [],
+        inbodyValues: null,
       });
     });
 
@@ -226,6 +229,7 @@ describe('/api/tracking-records', () => {
         comments: null,
         files: { diet: null, inbody: null, routine: null },
         photos: [],
+        inbodyValues: null,
       });
       expect(uploadFile).not.toHaveBeenCalled();
     });
@@ -314,7 +318,7 @@ describe('/api/tracking-records', () => {
     it.each([
       [
         'too many text fields',
-        { a: 'x', b: 'x', c: 'x', d: 'x' },
+        { a: 'x', b: 'x', c: 'x', d: 'x', e: 'x' },
         'Too many fields',
       ],
       [
@@ -539,6 +543,98 @@ describe('/api/tracking-records', () => {
       const keys = photoKeys();
       await send('delete', `${path}/${id}`).expect(204);
       expect(deleteFile.mock.calls.flat()).toEqual(keys);
+    });
+  });
+
+  describe('inbodyValues', () => {
+    const segment = { kg: 3.48, percent: 108.4, level: 'normal' as const };
+    const emptySegment = { kg: null, percent: null, level: null };
+    const values: InbodyValues = {
+      weight: 78.5,
+      muscleMass: 32.7,
+      bodyFatPercentage: 26,
+      lean: {
+        leftArm: segment,
+        rightArm: { kg: 3.62, percent: 112.5, level: 'normal' },
+        trunk: { kg: 27.3, percent: 106.7, level: 'normal' },
+        leftLeg: { kg: 8.29, percent: 92.8, level: 'normal' },
+        rightLeg: emptySegment,
+      },
+      fat: {
+        leftArm: { kg: 1.2, percent: 211.2, level: 'high' },
+        rightArm: emptySegment,
+        trunk: { kg: 11.5, percent: 286.8, level: 'high' },
+        leftLeg: emptySegment,
+        rightLeg: { kg: 0, percent: 0, level: 'low' },
+      },
+    };
+    const inbodyValues = JSON.stringify(values);
+
+    it('stores them on creation and returns them', async () => {
+      const { id, inbodyValues: created } = await createRecord({
+        inbodyValues,
+      });
+      expect(created).toEqual(values);
+
+      const response = await send('get', `${path}/${id}`).expect(200);
+      expect((response.body as PublicRecord).inbodyValues).toEqual(values);
+    });
+
+    it('keeps, replaces and clears them on edit', async () => {
+      const { id } = await createRecord({ inbodyValues });
+      const edit = async (fields: Record<string, string>) => {
+        const response = await send('patch', `${path}/${id}`)
+          .field(fields)
+          .expect(200);
+        return (response.body as PublicRecord).inbodyValues;
+      };
+
+      expect(await edit({ comments: 'Hola' })).toEqual(values);
+      const changed = { ...values, weight: 77.1 };
+      expect(await edit({ inbodyValues: JSON.stringify(changed) })).toEqual(
+        changed,
+      );
+      expect(await edit({ inbodyValues: '' })).toBeNull();
+    });
+
+    it('fits in an edit that uses every text field', async () => {
+      const { id } = await createRecord();
+      await send('patch', `${path}/${id}`)
+        .field({
+          date: '2026-12-23',
+          comments: 'Hola',
+          removeFiles: 'diet',
+          removePhotos: randomUUID(),
+          inbodyValues,
+        })
+        .expect(200);
+    });
+
+    it.each([
+      ['text that is not JSON', '{'],
+      ['a list', '[]'],
+      ['a number', '5'],
+      ['missing segments', JSON.stringify({ ...values, lean: undefined })],
+      ['null segments', JSON.stringify({ ...values, fat: null })],
+      [
+        'a missing body part',
+        JSON.stringify({ ...values, fat: { ...values.fat, trunk: undefined } }),
+      ],
+      ['a negative value', JSON.stringify({ ...values, weight: -1 })],
+      ['a text value', JSON.stringify({ ...values, weight: '78.5' })],
+      [
+        'an unknown level',
+        JSON.stringify({
+          ...values,
+          lean: { ...values.lean, trunk: { ...segment, level: 'alto' } },
+        }),
+      ],
+      ['unknown fields', JSON.stringify({ ...values, height: 170 })],
+    ])('rejects %s', async (_, invalid) => {
+      await send('post')
+        .field({ date: '2026-12-22', inbodyValues: invalid })
+        .expect(400);
+      expect(rows).toHaveLength(0);
     });
   });
 

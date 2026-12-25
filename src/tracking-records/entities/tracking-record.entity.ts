@@ -26,6 +26,33 @@ export interface TrackingPhoto {
   url: string;
 }
 
+export const INBODY_LEVELS = ['low', 'normal', 'high'] as const;
+export type InbodyLevel = (typeof INBODY_LEVELS)[number];
+
+// una zona del cuerpo; null es un dato que el usuario no escribió
+export interface InbodySegment {
+  kg: number | null;
+  percent: number | null;
+  level: InbodyLevel | null;
+}
+
+export interface InbodySegments {
+  leftArm: InbodySegment;
+  rightArm: InbodySegment;
+  trunk: InbodySegment;
+  leftLeg: InbodySegment;
+  rightLeg: InbodySegment;
+}
+
+// los valores de la hoja del InBody, escritos a mano por el usuario
+export interface InbodyValues {
+  weight: number | null;
+  muscleMass: number | null;
+  bodyFatPercentage: number | null;
+  lean: InbodySegments;
+  fat: InbodySegments;
+}
+
 @Entity({ name: 'tracking_records' })
 export class TrackingRecord {
   @PrimaryGeneratedColumn('uuid')
@@ -44,6 +71,9 @@ export class TrackingRecord {
   // en el orden en que se guardaron
   @Column({ type: 'jsonb', default: [] })
   photos!: TrackingPhoto[];
+
+  @Column({ type: 'jsonb', nullable: true })
+  inbodyValues!: InbodyValues | null;
 
   @ManyToOne(() => User, { onDelete: 'CASCADE', nullable: false })
   user!: User;

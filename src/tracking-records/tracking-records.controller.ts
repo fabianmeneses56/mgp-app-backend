@@ -42,7 +42,7 @@ const TrackingFilesInterceptor = FileFieldsInterceptor(
     limits: {
       fileSize: MAX_FILE_BYTES + 1,
       files: TRACKING_FILE_TYPES.length + MAX_PHOTOS,
-      fields: 4, // date, comments, removeFiles, removePhotos
+      fields: 5, // date, comments, inbodyValues, removeFiles, removePhotos
       fieldSize: MAX_FIELD_BYTES + 1,
     },
   },

@@ -68,6 +68,8 @@ Resources are scoped to the authenticated user rather than enforced by a global 
 
 Body photos are a separate `photos` jsonb column, an array of `{ id, key, url }` in the order they were saved (`key` never leaves the API here either). `POST`/`PATCH` take JPEG/PNG/WebP files in a repeated `photos` field, up to 10 per request because uploads are buffered in memory; a record itself has no maximum. On PATCH new photos go at the end and `removePhotos` (comma-separated ids) removes them; ids the record doesn't have are ignored. `detectFileExtension` (`src/common/detect-file-extension.ts`) checks that a file's content matches its declared type; it is shared with `mobility-exercises`.
 
+`inbodyValues` is a nullable jsonb column with the numbers of the InBody sheet, typed by the user in the web app (weight, muscle mass, body fat and, for `lean` and `fat`, the `kg`/`percent`/`level` of five body parts). It arrives as a JSON string in a multipart field and is validated by `dto/inbody-values.dto.ts`: every key is required, and `null` means the user left it empty. On PATCH, an empty text clears it and omitting it keeps it.
+
 ### Units
 
 `Exercise.weightGrams` is the canonical stored value; `weightUnit` (`g`/`kg`/`lb`) is just the unit the client submitted. `ExercisesService.convertWeightToGrams()` is the single place that converts incoming `weight`+`weightUnit` to grams — always go through it rather than writing to `weightGrams` directly.

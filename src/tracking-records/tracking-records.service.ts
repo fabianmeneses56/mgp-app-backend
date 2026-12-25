@@ -41,7 +41,7 @@ export class TrackingRecordsService {
   ) {}
 
   async create(
-    { date, comments }: CreateTrackingRecordDto,
+    { date, comments, inbodyValues }: CreateTrackingRecordDto,
     user: User,
     uploads?: TrackingUploads,
   ) {
@@ -54,6 +54,7 @@ export class TrackingRecordsService {
           comments: comments || null,
           files: { diet: null, inbody: null, routine: null, ...uploaded.files },
           photos: uploaded.photos,
+          inbodyValues: inbodyValues ?? null,
           user: { id: user.id },
         }),
       ),
@@ -76,7 +77,13 @@ export class TrackingRecordsService {
 
   async update(
     id: string,
-    { date, comments, removeFiles, removePhotos }: UpdateTrackingRecordDto,
+    {
+      date,
+      comments,
+      inbodyValues,
+      removeFiles,
+      removePhotos,
+    }: UpdateTrackingRecordDto,
     user: User,
     uploads?: TrackingUploads,
   ) {
@@ -98,6 +105,7 @@ export class TrackingRecordsService {
 
         if (date) record.date = date;
         if (comments !== undefined) record.comments = comments || null;
+        if (inbodyValues !== undefined) record.inbodyValues = inbodyValues;
         record.files = { ...record.files };
         for (const type of changedTypes) {
           record.files[type] = uploaded.files[type] ?? null;
@@ -249,7 +257,14 @@ export class TrackingRecordsService {
   }
 
   // lo que ve el cliente: sin las claves de R2 ni el usuario
-  private toResponse({ id, date, comments, files, photos }: TrackingRecord) {
+  private toResponse({
+    id,
+    date,
+    comments,
+    files,
+    photos,
+    inbodyValues,
+  }: TrackingRecord) {
     const toPublic = (file: TrackingFile | null) =>
       file && { url: file.url, fileName: file.fileName };
 
@@ -263,6 +278,7 @@ export class TrackingRecordsService {
         routine: toPublic(files.routine),
       },
       photos: photos.map(({ id, url }) => ({ id, url })),
+      inbodyValues,
     };
   }
 }
